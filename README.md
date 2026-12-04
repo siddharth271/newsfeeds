@@ -31,18 +31,43 @@ setup. Feeds are served from `https://siddharth271.github.io/newsfeeds/static`.
 1. In the repo, open **Settings > Pages** and set **Source** to **GitHub Actions**.
 2. Run the **Publish feeds** workflow, or wait for its schedule.
 
-That is enough to publish every 15 minutes. GitHub can start scheduled runs late, so the
-optional Worker in `worker/` starts them on time and watches for stale feeds:
+### Keep it on time with cron-job.org
 
-1. Create a GitHub fine-grained token for this repo with **Actions: read and write** and
-   **Issues: read and write**.
-2. From `worker/`, with `CLOUDFLARE_ACCOUNT_ID` set:
+GitHub runs the 15-minute schedule hours late on quiet repos; in late 2026 it ran about
+once a day. cron-job.org (free, email sign-up, no card) starts the workflow on time instead:
+
+1. On GitHub, open **Settings > Developer settings > Fine-grained tokens** and create a
+   token with access to **only** `siddharth271/newsfeeds`, permission **Actions: Read and
+   write**, and an expiry of one year.
+2. On cron-job.org, create a job:
+   - URL: `https://api.github.com/repos/siddharth271/newsfeeds/actions/workflows/publish.yml/dispatches`
+   - Schedule: every 15 minutes
+   - Advanced: method **POST**, body `{"ref":"main"}`, and headers
+     `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`,
+     `X-GitHub-Api-Version: 2022-11-28`
+   - Notifications: on failure, so an expired token emails you
+3. Use **Test run**. GitHub answers `204`, and a new run appears under **Actions**.
+
+A failed workflow run emails the repo owner. If the token expires or GitHub refuses the
+request, cron-job.org emails you. The app keeps showing the last good feed, and warns in
+red when its newest story is over six hours old.
+
+### Alternative: Cloudflare Worker
+
+`worker/` does the same job and also opens a `stale-feed` issue when feeds are over two
+hours old. It needs a Cloudflare account (the Workers free plan asks for no card) and a
+token that also has **Issues: Read and write**. From `worker/`, with
+`CLOUDFLARE_ACCOUNT_ID` set:
 
    ```
    npx wrangler deploy
    npx wrangler secret put GITHUB_TOKEN
    ```
 
-A failed workflow run emails the repo owner. If feeds are over two hours old for any
-reason, the Worker opens a `stale-feed` GitHub issue, which also emails the owner. The app
-keeps showing the last good feed.
+Use either cron-job.org or the Worker, not both.
+
+## Privacy policy
+
+`site/privacy.html` is published at `https://siddharth271.github.io/newsfeeds/privacy.html`
+and linked from the app's Settings and the Play Store listing. Update it if the app ever
+starts sending data anywhere.

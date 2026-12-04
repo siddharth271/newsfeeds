@@ -2,9 +2,11 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { parseFeed } from './parse.js';
-import { assembleFeeds, normalize, CATEGORIES } from './curate.js';
+import { assembleFeeds, buildLatest, normalize, CATEGORIES } from './curate.js';
 import { enrichImages } from './images.js';
 import { enrichSummaries } from './articles.js';
+import { enrichPreviews } from './previews.js';
+import { buildRadar, loadCatalog, tagSecurity } from './security.js';
 import { mergeEpisodes, parseShow } from './podcasts.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -12,6 +14,7 @@ const OUT_DIR = path.resolve(process.env.OUT_DIR ?? path.join(ROOT, 'dist'));
 const CACHE_DIR = path.resolve(process.env.CACHE_DIR ?? path.join(ROOT, '.cache'));
 const IMAGE_CACHE = path.join(CACHE_DIR, 'images.json');
 const SUMMARY_CACHE = path.join(CACHE_DIR, 'summaries.json');
+const PREVIEW_CACHE = path.join(CACHE_DIR, 'previews.json');
 const USER_AGENT = 'LitzBot/1.0';
 const FETCH_TIMEOUT_MS = 15000;
 const CONCURRENCY = 12;
@@ -112,13 +115,24 @@ async function main() {
   const everyStory = [...new Map(Object.values(feeds).flat().map(story => [story.id, story])).values()];
   const images = await enrichImages(everyStory, IMAGE_CACHE, USER_AGENT);
   const summaries = await enrichSummaries(everyStory, SUMMARY_CACHE, USER_AGENT);
+  const previews = await enrichPreviews(everyStory, PREVIEW_CACHE, USER_AGENT);
+  const { catalog } = await loadCatalog(CACHE_DIR, USER_AGENT);
+  const exploitedIds = new Set((catalog?.vulnerabilities ?? []).map(item => item.cveID));
+  const securityTagged = tagSecurity(everyStory, exploitedIds);
   for (const list of Object.values(feeds)) {
     for (const story of list) {
       const enriched = everyStory.find(item => item.id === story.id);
       story.image_url = enriched.image_url;
       story.summary = enriched.summary;
+      for (const key of ['image_blurhash', 'cves', 'cvss', 'exploited']) {
+        if (enriched[key] !== undefined) story[key] = enriched[key];
+      }
     }
   }
+  // Only when CISA failed and nothing was cached is there no radar; the app then keeps
+  // the copy it saved last time
+  if (catalog) feeds.radar = buildRadar(catalog, now);
+  feeds.latest = buildLatest(everyStory, now);
   feeds.podcasts = await fetchPodcasts(now);
 
   const total = CATEGORIES.reduce((sum, category) => sum + feeds[category].length, 0);
@@ -130,6 +144,8 @@ async function main() {
     sources_total: results.length,
     images,
     summaries,
+    previews,
+    security: { tagged: securityTagged, exploited_known: exploitedIds.size },
     counts: Object.fromEntries(Object.entries(feeds).map(([name, list]) => [name, list.length])),
     failed: failed.map(result => ({ source: result.source.name, error: result.error })),
   };

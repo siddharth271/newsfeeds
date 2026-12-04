@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Litz story</title>
+<style>
+  :root { --bg: #f5f6fb; --card: #ffffff; --text: #0d1020; --muted: #4f566c; --line: rgba(13,16,32,0.1); --accent: #0a8e89; --on-accent: #ffffff; --grad: linear-gradient(90deg, #5b4be8, #0fb5ae); }
+  @media (prefers-color-scheme: dark) { :root { --bg: #07080e; --card: #10121b; --text: #f3f5fa; --muted: #a6adbd; --line: rgba(255,255,255,0.09); --accent: #4de8e0; --on-accent: #06131a; --grad: linear-gradient(90deg, #7c6cff, #4de8e0); } }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+  main { width: 100%; max-width: 520px; }
+  .brand { font-weight: 800; letter-spacing: 0.5px; font-size: 20px; margin-bottom: 18px; }
+  .brand span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 22px; overflow: hidden; }
+  .image { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; background: var(--line); }
+  .body { padding: 18px 18px 20px; }
+  .meta { color: var(--accent); font-weight: 600; font-size: 14px; }
+  h1 { font-size: 22px; line-height: 1.3; margin: 6px 0 10px; }
+  p { color: var(--muted); margin: 0; }
+  .buttons { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+  a.button { display: block; text-align: center; text-decoration: none; font-weight: 600; padding: 13px 16px; border-radius: 26px; border: 1px solid var(--line); color: var(--text); }
+  a.primary { background: var(--grad); color: var(--on-accent); border: 0; }
+  .note { color: var(--muted); font-size: 13px; text-align: center; margin-top: 16px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><span>Litz</span> · tech news, briefly</div>
+
+  <div class="card" id="story" hidden>
+    <img class="image" id="image" alt="" hidden>
+    <div class="body">
+      <div class="meta" id="meta"></div>
+      <h1 id="title"></h1>
+      <p id="summary"></p>
+      <div class="buttons">
+        <a class="button primary" id="read" rel="noopener noreferrer">Read the story</a>
+        <a class="button" id="open">Open in Litz</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="missing" hidden>
+    <div class="body">
+      <h1>This story has left the feed</h1>
+      <p>Litz keeps a week of tech news, grouped from every outlet that covers each story, so this one has rolled off.</p>
+    </div>
+  </div>
+
+  <div class="buttons">
+    <a class="button" id="get" hidden>Get Litz for Android</a>
+  </div>
+  <p class="note">Litz has no accounts and no tracking. This page reads the same public feed the app does.</p>
+</main>
+<script>
+  // Only the story ID comes from the link. The title and URL are looked up in Litz's own
+  // feeds, so a crafted link can't show a fake headline or send readers somewhere else.
+  (function () {
+    var FEEDS = ['top', 'ai', 'security', 'cloud', 'data', 'crypto', 'dev', 'mobile', 'industry'];
+    var PACKAGE = 'com.simehta.newsshortsmodernapp';
+    // Set this to the Play Store listing once Litz is published there
+    var STORE_URL = '';
+    var id = new URLSearchParams(location.search).get('id') || '';
+    var isWeb = function (url) { return /^https:\/\/[^\s/?#@]+(?:[/?#]\S*)?$/i.test(url || ''); };
+
+    function show(story) {
+      var host = new URL(story.url).hostname.replace(/^www\./, '');
+      document.title = story.title + ' · Litz';
+      document.getElementById('title').textContent = story.title;
+      document.getElementById('meta').textContent = story.source + ' · ' + host;
+      document.getElementById('summary').textContent = story.summary || '';
+      var read = document.getElementById('read');
+      read.href = story.url;
+      read.textContent = 'Read on ' + story.source;
+      if (isWeb(story.image_url)) {
+        var image = document.getElementById('image');
+        image.src = story.image_url;
+        image.hidden = false;
+        image.onerror = function () { image.hidden = true; };
+      }
+      var open = document.getElementById('open');
+      open.href = /Android/i.test(navigator.userAgent)
+        ? 'intent://story/' + encodeURIComponent(story.id) + '#Intent;scheme=litz;package=' + PACKAGE
+          + ';S.browser_fallback_url=' + encodeURIComponent(STORE_URL || location.href) + ';end'
+        : 'litz://story/' + encodeURIComponent(story.id);
+      document.getElementById('story').hidden = false;
+    }
+
+    function missing() { document.getElementById('missing').hidden = false; }
+
+    if (STORE_URL) {
+      var get = document.getElementById('get');
+      get.href = STORE_URL;
+      get.hidden = false;
+    }
+
+    if (!/^[A-Za-z0-9_-]{6,80}$/.test(id)) { missing(); return; }
+
+    var found = false;
+    var pending = FEEDS.length;
+    FEEDS.forEach(function (feed) {
+      fetch('../static/' + feed + '.json')
+        .then(function (response) { return response.ok ? response.json() : []; })
+        .catch(function () { return []; })
+        .then(function (stories) {
+          if (!found && Array.isArray(stories)) {
+            var story = stories.find(function (item) { return item && item.id === id; });
+            if (story && story.title && isWeb(story.url)) { found = true; show(story); }
+          }
+          pending -= 1;
+          if (pending === 0 && !found) missing();
+        });
+    });
+  })();
+</script>
+</body>
+</html>

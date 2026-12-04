@@ -2,7 +2,7 @@ import { canonicalUrl, hashUrl, jaccard, namedTokens, stem, titleTokens } from '
 
 const HOUR = 60 * 60 * 1000;
 
-export const CATEGORIES = ['ai', 'cloud', 'security', 'data', 'crypto', 'industry'];
+export const CATEGORIES = ['ai', 'cloud', 'security', 'data', 'crypto', 'dev', 'mobile', 'industry'];
 
 const MAX_AGE_HOURS = 7 * 24;
 const CLUSTER_WINDOW_HOURS = 48;
@@ -68,8 +68,10 @@ const KEYWORD_ROUTES = [
   ['security', /\b(breach|hack(?:ed|ers?)?|ransomware|malware|zero-day|vulnerabilit\w+|cve-\d+|phishing|exploit\w*|cyber\w*)\b/i],
   ['crypto', /\b(bitcoin|ethereum|crypto\w*|stablecoin|blockchain|solana|defi)\b/i],
   ['ai', /\b(ai|a\.i\.|llm|gpt|chatgpt|openai|anthropic|claude|gemini|deepmind|llama|mistral|copilot|machine learning|neural|agentic|nvidia)\b/i],
+  ['mobile', /\b(iphones?|ipads?|ios \d+|android|pixel \d+|galaxy [sz]\d*|smartphones?|wearables?|smartwatch\w*|apple watch|airpods|foldables?)\b/i],
   ['cloud', /\b(aws|azure|kubernetes|docker|devops|serverless|terraform|open source|linux|github)\b/i],
-  ['data', /\b(data warehouse|snowflake|databricks|postgres\w*|database|etl)\b/i],
+  ['dev', /\b(programming|programmers?|javascript|typescript|python|golang|compilers?|vs code|visual studio|npm|pypi|webassembly|software engineers?|developer tools?)\b/i],
+  ['data',/\b(data warehouse|snowflake|databricks|postgres\w*|database|etl)\b/i],
 ];
 
 export function isNews(title) {
@@ -384,4 +386,29 @@ export function assembleFeeds(items, signalItems, now, { perCategory = 150, topC
   }
   feeds.top = capPerSource(capPerName(ranked, ranked.length), topCount, 0.15);
   return feeds;
+}
+
+const LATEST_HOURS = 6;
+const LATEST_SUMMARY_CHARS = 220;
+
+/**
+ * The newest stories across every topic in a few kilobytes. The app's background check
+ * reads this instead of every feed to decide whether something deserves an alert.
+ */
+export function buildLatest(stories, now) {
+  return stories
+    .filter(story => now - Date.parse(story.published_date) <= LATEST_HOURS * HOUR)
+    .sort((a, b) => (b.impact ?? 0) - (a.impact ?? 0))
+    .map(story => ({
+      id: story.id,
+      url: story.url,
+      title: story.title,
+      source: story.source,
+      category: story.category,
+      published_date: story.published_date,
+      impact: story.impact ?? 0,
+      source_count: story.source_count ?? (story.related?.length ?? 0) + 1,
+      image_url: story.image_url ?? null,
+      summary: (story.summary ?? '').slice(0, LATEST_SUMMARY_CHARS),
+    }));
 }

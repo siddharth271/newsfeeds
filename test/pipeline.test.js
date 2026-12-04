@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parseFeed } from '../src/parse.js';
 import { canonicalUrl, cleanExcerpt, decodeEntities, namedTokens, stripHtml } from '../src/text.js';
 import { extractOgImage } from '../src/images.js';
-import { assembleFeeds, capPerName, capPerSource, clusterStories, isNews, normalize, rank, routeCategory } from '../src/curate.js';
+import { assembleFeeds, buildLatest, capPerName, capPerSource, clusterStories, isNews, normalize, rank, routeCategory } from '../src/curate.js';
 
 const NOW = Date.parse('2026-10-30T12:00:00Z');
 const hoursAgo = hours => new Date(NOW - hours * 3600000).toISOString();
@@ -77,9 +77,24 @@ test('filters shopping posts but keeps real news', () => {
 test('routes generic outlets by headline and leaves specialists alone', () => {
   const generic = { category: 'industry', classify: true };
   assert.equal(routeCategory(generic, 'Ransomware hits a hospital chain'), 'security');
-  assert.equal(routeCategory(generic, 'Apple updates the iPad'), 'industry');
+  assert.equal(routeCategory(generic, 'Apple updates the iPad'), 'mobile');
+  assert.equal(routeCategory(generic, 'TypeScript 6 lands with a faster compiler'), 'dev');
+  assert.equal(routeCategory(generic, 'Intel names a new CEO'), 'industry');
   assert.equal(routeCategory({ category: 'cloud' }, 'Ransomware hits a hospital chain'), 'cloud');
 });
+
+test('AI and security news on a phone site still goes to its topic', () => {
+  const phoneSite = { category: 'mobile', classify: true };
+  assert.equal(routeCategory(phoneSite, 'Gemini comes to every Pixel 10'), 'ai');
+  assert.equal(routeCategory(phoneSite, 'Android zero-day exploited in the wild'), 'security');
+  assert.equal(routeCategory(phoneSite, 'Samsung Galaxy S27 leak shows a new camera'), 'mobile');
+  // Health outlets talk about tablets and phones in other senses
+  assert.equal(routeCategory(generic(), 'New tablets cut blood pressure'), 'industry');
+});
+
+function generic() {
+  return { category: 'industry', classify: true };
+}
 
 test('normalize drops stale, future and undated items instead of faking a date', () => {
   const source = { name: 'A', category: 'ai', weight: 1 };
@@ -168,4 +183,19 @@ test('shared generic words never merge unrelated stories', () => {
     story({ url: 'https://d.test/1', source: 'D', title: 'Alphabet reports Q3 2026 revenue of $127 billion' }),
   ]);
   assert.equal(clustered.length, 4);
+});
+
+test('latest keeps only the past six hours, most important first, in a compact form', () => {
+  const now = Date.parse('2026-12-04T12:00:00Z');
+  const at = hours => new Date(now - hours * 3600000).toISOString();
+  const latest = buildLatest([
+    { id: 'old', title: 'Old', published_date: at(7), impact: 90, related: [] },
+    { id: 'small', title: 'Small', published_date: at(1), impact: 10, related: [], summary: 'x'.repeat(500) },
+    { id: 'big', title: 'Big', published_date: at(2), impact: 40, source_count: 5, related: [{}, {}], updates: [{}] },
+  ], now);
+  assert.deepEqual(latest.map(story => story.id), ['big', 'small']);
+  assert.equal(latest[0].source_count, 5);
+  assert.equal(latest[1].source_count, 1);
+  assert.equal(latest[1].summary.length, 220);
+  assert.equal('updates' in latest[0], false);
 });
