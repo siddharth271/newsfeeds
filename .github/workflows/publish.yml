@@ -43,6 +43,9 @@ jobs:
       # Exits non-zero when too few sources respond, leaving the last good feed live.
       # A failed run emails the repo owner, which is the alert.
       - run: npm run build
+        env:
+          # Raises GitHub's advisory API limit from 60 to 1,000 requests an hour
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Arrange the site
         run: |

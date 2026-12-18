@@ -2,7 +2,10 @@ import { canonicalUrl, hashUrl, jaccard, namedTokens, stem, titleTokens } from '
 
 const HOUR = 60 * 60 * 1000;
 
-export const CATEGORIES = ['ai', 'cloud', 'security', 'data', 'crypto', 'dev', 'mobile', 'industry'];
+export const CATEGORIES = ['ai', 'cloud', 'security', 'data', 'crypto', 'dev', 'mobile', 'industry', 'india'];
+// Regional topics are for readers who choose them, so their stories stay out of Top
+// unless the story is also covered under a global topic.
+export const REGIONAL = ['india'];
 
 const MAX_AGE_HOURS = 7 * 24;
 const CLUSTER_WINDOW_HOURS = 48;
@@ -74,6 +77,13 @@ const KEYWORD_ROUTES = [
   ['data',/\b(data warehouse|snowflake|databricks|postgres\w*|database|etl)\b/i],
 ];
 
+// Words that make a story Indian news, for sources with "mustMention": "india"
+const REGION_WORDS = {
+  india: /\b(India|Indian|Bharat|Bengaluru|Bangalore|Mumbai|Delhi|Hyderabad|Chennai|Pune|Noida|Gurugram|Gurgaon|Kolkata|Ahmedabad|crores?|lakhs?|Rs\.?|MeitY|TRAI|SEBI|RBI|NPCI|UPI|Aadhaar|ONDC|DPDP|Infosys|TCS|Wipro|HCLTech|Tech Mahindra|Reliance|Jio|Airtel|Flipkart|Paytm|Zomato|Eternal|Swiggy|Zepto|Ola|Nykaa|PhonePe|Razorpay|Meesho|Byju'?s|IIT|ISRO)\b|₹/,
+};
+
+const mentions = (region, text) => REGION_WORDS[region]?.test(text) ?? true;
+
 export function isNews(title) {
   return !NOT_NEWS.some(pattern => pattern.test(title));
 }
@@ -94,6 +104,8 @@ export function normalize(rawItems, source, now) {
     const ageHours = (now - published) / HOUR;
     if (ageHours > MAX_AGE_HOURS || ageHours < -1) continue;
     if (!isNews(raw.title)) continue;
+    // Outlets that mix in wire stories keep only the ones about their region
+    if (source.mustMention && !mentions(source.mustMention, `${raw.title} ${raw.excerpt ?? ''}`)) continue;
 
     items.push({
       id: hashUrl(url),
@@ -324,6 +336,45 @@ export function buildSignalIndex(signalItems) {
   return urls;
 }
 
+const MAX_DISCUSSIONS = 2;
+
+/**
+ * Discussion threads by the link they discuss. Signal items carry a `site` name and a
+ * `discussion` from the parser.
+ */
+export function buildDiscussionIndex(signalItems) {
+  const byUrl = new Map();
+  for (const item of signalItems) {
+    const url = canonicalUrl(item.url);
+    if (!url || !item.discussion?.url || !item.site) continue;
+    const list = byUrl.get(url) ?? [];
+    if (!list.some(entry => entry.site === item.site)) list.push({ site: item.site, ...item.discussion });
+    byUrl.set(url, list);
+  }
+  return byUrl;
+}
+
+/** Adds the busiest discussions of a story's links, Hacker News or Lobsters, as `discussions`. */
+export function attachDiscussions(stories, index) {
+  if (index.size === 0) return stories;
+  for (const story of stories) {
+    const urls = [story.url, ...(story.related ?? []).map(report => report.url)];
+    const found = new Map();
+    for (const url of urls) {
+      for (const entry of index.get(url) ?? []) {
+        const known = found.get(entry.site);
+        if (!known || (entry.points ?? 0) > (known.points ?? 0)) found.set(entry.site, entry);
+      }
+    }
+    if (found.size) {
+      story.discussions = [...found.values()]
+        .sort((a, b) => (b.points ?? -1) - (a.points ?? -1))
+        .slice(0, MAX_DISCUSSIONS);
+    }
+  }
+  return stories;
+}
+
 export function rank(stories, signals, now) {
   return stories
     .map(story => {
@@ -378,13 +429,19 @@ export function capPerName(stories, limit) {
 export function assembleFeeds(items, signalItems, now, { perCategory = 150, topCount = 40 } = {}) {
   const signals = buildSignalIndex(signalItems);
   const unique = [...new Map(items.map(item => [item.id, item])).values()];
-  const ranked = rank(threadStories(clusterStories(unique)), signals, now);
+  const ranked = attachDiscussions(rank(threadStories(clusterStories(unique)), signals, now), buildDiscussionIndex(signalItems));
 
   const feeds = {};
   for (const category of CATEGORIES) {
-    feeds[category] = capPerSource(ranked.filter(story => story.categories.includes(category)), perCategory);
+    // A regional feed takes only stories its own outlets lead: an Indian outlet's report of
+    // a global event joins that event's story, which belongs to the global topics
+    const belongs = REGIONAL.includes(category)
+      ? story => story.category === category
+      : story => story.categories.includes(category);
+    feeds[category] = capPerSource(ranked.filter(belongs), perCategory);
   }
-  feeds.top = capPerSource(capPerName(ranked, ranked.length), topCount, 0.15);
+  const global = ranked.filter(story => story.categories.some(category => !REGIONAL.includes(category)));
+  feeds.top = capPerSource(capPerName(global, global.length), topCount, 0.15);
   return feeds;
 }
 
@@ -410,5 +467,8 @@ export function buildLatest(stories, now) {
       source_count: story.source_count ?? (story.related?.length ?? 0) + 1,
       image_url: story.image_url ?? null,
       summary: (story.summary ?? '').slice(0, LATEST_SUMMARY_CHARS),
+      // The background alert check matches these against the reader's stack
+      ...(story.stack?.length ? { stack: story.stack } : {}),
+      ...(story.exploited ? { exploited: true } : {}),
     }));
 }

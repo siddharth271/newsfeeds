@@ -60,24 +60,50 @@ function toIso(value) {
   return Number.isNaN(time) ? null : new Date(time).toISOString();
 }
 
+const count = (body, pattern) => {
+  const match = body.match(pattern);
+  return match ? Number(match[1]) : null;
+};
+
+/**
+ * Where people discuss a link, for aggregators such as Hacker News and Lobsters. Their
+ * <comments> element is the thread; hnrss also writes the points and comment count.
+ */
+function discussionOf(item, description) {
+  const url = text(item.comments).trim();
+  if (!/^https:\/\//.test(url)) return null;
+  const body = decodeEntities(description);
+  return {
+    url,
+    points: count(body, /Points:\s*(\d+)/i),
+    comments: count(body, /#\s*Comments:\s*(\d+)/i),
+  };
+}
+
 function fromRss(item) {
   const title = stripHtml(text(item.title));
   const description = text(item.description);
   const encoded = text(item['content:encoded']);
+  const discussion = discussionOf(item, description);
   return {
     title,
     url: text(item.link).trim() || (item.guid?.['@_isPermaLink'] !== 'false' ? text(item.guid).trim() : ''),
     excerpt: cleanExcerpt(description || encoded, title),
     image: findImage(item, [encoded, description]),
     publishedAt: toIso(text(item.pubDate) || text(item['dc:date'])),
+    ...(discussion ? { discussion } : {}),
   };
 }
 
-function fromAtom(entry) {
+// Release notes can be long; their full text is only needed to spot breaking changes
+const MAX_TEXT_CHARS = 20000;
+
+function fromAtom(entry, keepText) {
   const title = stripHtml(text(entry.title));
   const summary = text(entry.summary);
   const content = text(entry.content);
   return {
+    ...(keepText ? { text: stripHtml(decodeEntities(content || summary)).slice(0, MAX_TEXT_CHARS) } : {}),
     title,
     url: atomLink(entry.link),
     excerpt: cleanExcerpt(summary || content, title),
@@ -86,10 +112,10 @@ function fromAtom(entry) {
   };
 }
 
-export function parseFeed(xml) {
+export function parseFeed(xml, { keepText = false } = {}) {
   const doc = parser.parse(xml);
   if (doc.rss?.channel) return toArray(doc.rss.channel.item).map(fromRss);
   if (doc['rdf:RDF']) return toArray(doc['rdf:RDF'].item).map(fromRss);
-  if (doc.feed) return toArray(doc.feed.entry).map(fromAtom);
+  if (doc.feed) return toArray(doc.feed.entry).map(entry => fromAtom(entry, keepText));
   throw new Error('Not an RSS or Atom document');
 }

@@ -679,6 +679,38 @@
     "weight": 0.9
   },
   {
+    "name": "Inc42",
+    "url": "https://inc42.com/feed/",
+    "category": "india",
+    "weight": 1.1
+  },
+  {
+    "name": "YourStory",
+    "url": "https://yourstory.com/feed",
+    "category": "india",
+    "weight": 0.9
+  },
+  {
+    "name": "MediaNama",
+    "url": "https://www.medianama.com/feed/",
+    "category": "india",
+    "weight": 1.2
+  },
+  {
+    "name": "ET Tech",
+    "url": "https://economictimes.indiatimes.com/tech/rssfeeds/13357270.cms",
+    "category": "india",
+    "mustMention": "india",
+    "weight": 1.1
+  },
+  {
+    "name": "BusinessLine Tech",
+    "url": "https://www.thehindubusinessline.com/info-tech/feeder/default.rss",
+    "category": "india",
+    "mustMention": "india",
+    "weight": 1.0
+  },
+  {
     "name": "Hacker News",
     "url": "https://hnrss.org/frontpage",
     "role": "signal"

@@ -22,6 +22,49 @@ Edit `sources.json`. Each entry has a `name`, `url`, `category` and `weight` (hi
 more strongly). `classify: true` routes a general outlet's stories to a topic by headline.
 `role: "signal"` feeds never appear in the app; they only boost stories they link to.
 
+## The stack catalog
+
+`stack.json` lists the tech a reader can add to **Your stack** in the app. Each item has:
+
+- `id`, `label`, `group`: what the app shows. Published as `stack.json` without the patterns.
+- `match`: regexes for headlines, matched as whole words. A pattern with a capital letter is
+  case-sensitive (`Rust`, `React(?! Native)`), so everyday words don't match.
+- `kev`: `vendor` and `product` regexes for CISA's catalog, so radar entries get tagged.
+- `repo` (optional): a GitHub repo whose stable releases go into `releases.json`.
+  `releasePattern` keeps only matching release titles when a repo publishes several things.
+
+Stories, radar entries and releases get a `stack` list of IDs; the app compares them with
+the reader's stack on the phone. `npm test` checks the catalog and a set of real headlines.
+
+Items can also say where their code is published, for package advisories:
+`ecosystem` (a language's registry, such as `npm` or `pip`: matches every critical advisory
+there) and `packages` (such as `npm:next` or `npm:@angular/*`: matches high and critical
+advisories for those packages).
+
+## Security data
+
+- **Radar** (`radar.json`): CISA's Known Exploited Vulnerabilities, last 30 days.
+- **EPSS**: stories with CVEs and radar entries get `epss` (chance of exploitation in the
+  next 30 days, 0 to 1) and `epss_percentile`, from FIRST.org's free API. Cached for the day.
+- **Advisories** (`advisories.json`): critical and high advisories from GitHub's advisory
+  database for the last two weeks, tagged with stack items. **Malware** (`malware.json`):
+  malicious packages reported in the last week, counted per registry. The workflow passes
+  its own `GITHUB_TOKEN`, which raises the API limit from 60 to 1,000 requests an hour.
+- **Releases** get `breaking: true` when their notes announce breaking changes.
+
+## Regional topics
+
+`india` is a regional topic: only stories led by an Indian outlet go into `india.json`, and
+those stories stay out of `top.json`. Sources that also republish global wire stories have
+`"mustMention": "india"`, which keeps only stories naming something Indian (see
+`REGION_WORDS` in `src/curate.js`).
+
+## Discussions
+
+Stories linked from the Hacker News or Lobsters feeds get a `discussions` entry. The 60
+highest-impact stories are also looked up in HN's free search API (no key), cached for 45
+minutes per link in `.cache/discussions.json`.
+
 ## Automate it for free
 
 This folder is published as its own **public** GitHub repo, `siddharth271/newsfeeds`.

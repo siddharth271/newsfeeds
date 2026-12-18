@@ -8,6 +8,11 @@ import { enrichSummaries } from './articles.js';
 import { enrichPreviews } from './previews.js';
 import { buildRadar, loadCatalog, tagSecurity } from './security.js';
 import { mergeEpisodes, parseShow } from './podcasts.js';
+import { compileStack, publicCatalog, tagRadar, tagStories } from './stack.js';
+import { fetchReleases } from './releases.js';
+import { enrichDiscussions } from './discussions.js';
+import { enrichEpss } from './epss.js';
+import { loadAdvisories } from './advisories.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_DIR = path.resolve(process.env.OUT_DIR ?? path.join(ROOT, 'dist'));
@@ -15,6 +20,9 @@ const CACHE_DIR = path.resolve(process.env.CACHE_DIR ?? path.join(ROOT, '.cache'
 const IMAGE_CACHE = path.join(CACHE_DIR, 'images.json');
 const SUMMARY_CACHE = path.join(CACHE_DIR, 'summaries.json');
 const PREVIEW_CACHE = path.join(CACHE_DIR, 'previews.json');
+const DISCUSSION_CACHE = path.join(CACHE_DIR, 'discussions.json');
+const EPSS_CACHE = path.join(CACHE_DIR, 'epss.json');
+const ADVISORY_CACHE = path.join(CACHE_DIR, 'advisories.json');
 const USER_AGENT = 'LitzBot/1.0';
 const FETCH_TIMEOUT_MS = 15000;
 const CONCURRENCY = 12;
@@ -109,7 +117,7 @@ async function main() {
     .flatMap(result => normalize(result.items, result.source, now));
   const signalItems = results
     .filter(result => result.source.role === 'signal')
-    .flatMap(result => result.items);
+    .flatMap(result => result.items.map(item => ({ ...item, site: result.source.name })));
 
   const feeds = assembleFeeds(items, signalItems, now);
   const everyStory = [...new Map(Object.values(feeds).flat().map(story => [story.id, story])).values()];
@@ -119,21 +127,33 @@ async function main() {
   const { catalog } = await loadCatalog(CACHE_DIR, USER_AGENT);
   const exploitedIds = new Set((catalog?.vulnerabilities ?? []).map(item => item.cveID));
   const securityTagged = tagSecurity(everyStory, exploitedIds);
+  const catalogItems = JSON.parse(await readFile(path.join(ROOT, 'stack.json'), 'utf8'));
+  const stack = compileStack(catalogItems);
+  const stackTagged = tagStories(everyStory, stack);
+  const discussions = await enrichDiscussions(everyStory, DISCUSSION_CACHE, now);
+  const radar = catalog ? tagRadar(buildRadar(catalog, now), stack) : null;
+  const epssScored = await enrichEpss(everyStory, radar ?? [], EPSS_CACHE, now);
+  const { advisories, malware } = await loadAdvisories(catalogItems, ADVISORY_CACHE, now);
   for (const list of Object.values(feeds)) {
     for (const story of list) {
       const enriched = everyStory.find(item => item.id === story.id);
       story.image_url = enriched.image_url;
       story.summary = enriched.summary;
-      for (const key of ['image_blurhash', 'cves', 'cvss', 'exploited']) {
+      for (const key of ['image_blurhash', 'cves', 'cvss', 'exploited', 'stack', 'discussions', 'epss', 'epss_percentile']) {
         if (enriched[key] !== undefined) story[key] = enriched[key];
       }
     }
   }
   // Only when CISA failed and nothing was cached is there no radar; the app then keeps
   // the copy it saved last time
-  if (catalog) feeds.radar = buildRadar(catalog, now);
+  if (radar) feeds.radar = radar;
   feeds.latest = buildLatest(everyStory, now);
   feeds.podcasts = await fetchPodcasts(now);
+  feeds.stack = publicCatalog(catalogItems);
+  const releases = await fetchReleases(stack, fetchWithRetry, now);
+  feeds.releases = releases.releases;
+  feeds.advisories = advisories;
+  feeds.malware = malware;
 
   const total = CATEGORIES.reduce((sum, category) => sum + feeds[category].length, 0);
 
@@ -145,7 +165,9 @@ async function main() {
     images,
     summaries,
     previews,
-    security: { tagged: securityTagged, exploited_known: exploitedIds.size },
+    discussions,
+    security: { tagged: securityTagged, exploited_known: exploitedIds.size, epss_scored: epssScored, advisories: advisories.length },
+    stack: { tagged: stackTagged, releases: releases.releases.length, release_feeds_failed: releases.failed },
     counts: Object.fromEntries(Object.entries(feeds).map(([name, list]) => [name, list.length])),
     failed: failed.map(result => ({ source: result.source.name, error: result.error })),
   };
